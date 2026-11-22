@@ -15,7 +15,9 @@ if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
 fi
 
 # Single source of truth for the moving-alias tags.
-# Bump this one line each PHP release:
+# Deliberately pinned one PHP release behind the newest tag in tags.txt: a fresh
+# release (e.g. php8.6) is built and published as its own tag first, and only
+# becomes latest/alpine once it has settled. Override with LATEST_PHP to promote.
 LATEST_PHP="${LATEST_PHP:-php8.5}"
 declare -A TAG_ALIASES=(["$LATEST_PHP"]="latest" ["${LATEST_PHP}-alpine"]="alpine")
 

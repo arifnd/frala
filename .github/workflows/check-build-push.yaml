@@ -9,7 +9,7 @@ on:
         default: 'all'
         type: string
       latest_php:
-        description: 'Tag that the latest/alpine aliases point to'
+        description: 'Tag that the latest/alpine aliases point to (kept on the previous stable PHP)'
         required: true
         default: 'php8.5'
         type: string
@@ -25,7 +25,10 @@ on:
 
 # Note: schedule events carry no inputs, so the `|| 'all'` and `|| 'php8.5'`
 # fallbacks below make a scheduled run process every tag in tags.txt and keep
-# latest/alpine on the default PHP version.
+# latest/alpine on php8.5. That PHP version is pinned on purpose: php8.6 is
+# freshly released, so it is published as php8.6/php8.6-alpine first and only
+# becomes latest/alpine once it has proven compatible. Pass latest_php=php8.6
+# to promote it.
 
 # Serialize runs so only one job can mutate digests.txt at a time. Prevents a
 # scheduled run and a manual workflow_dispatch from racing on the push.
