@@ -9,6 +9,8 @@ set -euo pipefail
 #   build <tag> <plat>   Build one tag for one platform, pushed by digest (no tag).
 #   merge                Assemble multi-arch manifests from those digests, apply
 #                        aliases, and update digests.txt.
+#   alias                Re-point the latest/alpine aliases at $LATEST_PHP
+#                        without rebuilding anything.
 #   cleanup-legacy       Delete leftover IMAGE:<tag>-<arch> tags from Docker Hub.
 #
 # The workflow runs each mode in its own job/runner so arm64 builds natively
@@ -183,6 +185,15 @@ plan() {
     require_docker
     load_digests
 
+    # latest/alpine can only move to a tag that is actually built.
+    local t known=0
+    while IFS= read -r t; do
+        [[ "$t" == "$LATEST_PHP" ]] && known=1
+    done < <(read_tags)
+    if (( ! known )); then
+        echo "⚠️ LATEST_PHP ($LATEST_PHP) is not listed in $TAG_FILE; latest/alpine will not be applied." >&2
+    fi
+
     : > "$PLAN_FILE"
 
     local -a matrix=()
@@ -351,6 +362,23 @@ merge() {
     echo "✅ digests.txt updated"
 }
 
+# Re-point the moving aliases without rebuilding. Used to promote a new
+# LATEST_PHP immediately when that tag is already on the registry; merge only
+# aliases the tags it rebuilt, so otherwise the promotion waits for a base
+# digest change.
+alias_tags() {
+    require_docker
+    local tag="$LATEST_PHP"
+
+    if ! docker buildx imagetools inspect "${IMAGE}:${tag}" >/dev/null 2>&1; then
+        echo "ℹ️ ${IMAGE}:${tag} is not on the registry yet; nothing to alias."
+        return 0
+    fi
+
+    apply_aliases "$tag"
+    echo "✅ ${IMAGE}:latest and ${IMAGE}:alpine now point at ${tag}"
+}
+
 # One-off migration helper: delete <tag>-amd64 / <tag>-arm64 tags left over on
 # Docker Hub from the old tagged-build approach. Not needed for new builds,
 # which push by digest and never create those tags. Requires a PAT with
@@ -383,9 +411,10 @@ case "${1:-}" in
         build "$@"
         ;;
     merge) merge ;;
+    alias) alias_tags ;;
     cleanup-legacy) cleanup_legacy ;;
     *)
-        echo "Usage: $0 {plan | build <tag> <platform> | merge | cleanup-legacy}" >&2
+        echo "Usage: $0 {plan | build <tag> <platform> | merge | alias | cleanup-legacy}" >&2
         exit 2
         ;;
 esac

@@ -1,3 +1,5 @@
+php8.6
+php8.6-alpine
 php8.5
 php8.5-alpine
 php8.4
