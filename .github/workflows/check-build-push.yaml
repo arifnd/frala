@@ -65,7 +65,7 @@ jobs:
           LATEST_PHP: ${{ inputs.latest_php || 'php8.5' }}
 
       - name: Upload plan
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: plan
           path: plan.tsv
@@ -106,7 +106,7 @@ jobs:
       # Hand the pushed digest to the merge job. Each matrix entry uploads its
       # own artifact; merge downloads them all and stitches them together.
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.tag }}-${{ matrix.arch }}
           path: digests/
@@ -126,12 +126,12 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Download plan
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: plan
 
       - name: Download build digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: digests-*
           merge-multiple: true
