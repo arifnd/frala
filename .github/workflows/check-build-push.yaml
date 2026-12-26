@@ -50,9 +50,6 @@ jobs:
       - name: Checkout repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
       - name: Plan builds
         id: plan
         run: |
@@ -114,7 +111,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Assemble multi-arch manifests, apply aliases, and update digests.txt.
+  # Assemble multi-arch manifests and update digests.txt.
   merge:
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.outputs.has_tags == 'true' }}
@@ -137,9 +134,6 @@ jobs:
           pattern: digests-*
           merge-multiple: true
           path: digests
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -189,9 +183,6 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

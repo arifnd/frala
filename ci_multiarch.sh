@@ -7,8 +7,8 @@ set -euo pipefail
 # Modes:
 #   plan                 Decide which tags changed and emit the build matrix.
 #   build <tag> <plat>   Build one tag for one platform, pushed by digest (no tag).
-#   merge                Assemble multi-arch manifests from those digests, apply
-#                        aliases, and update digests.txt.
+#   merge                Assemble multi-arch manifests from those digests and
+#                        update digests.txt.
 #   alias                Re-point the latest/alpine aliases at $LATEST_PHP
 #                        without rebuilding anything.
 #   cleanup-legacy       Delete leftover IMAGE:<tag>-<arch> tags from Docker Hub.
@@ -39,6 +39,10 @@ ARM64_RUNNER="${ARM64_RUNNER:-ubuntu-24.04-arm}"
 # Docker Hub API, only used by the one-off `cleanup-legacy` mode to delete
 # pre-existing <tag>-<arch> tags left over from the old tagged-build approach.
 HUB_API="${HUB_API:-https://hub.docker.com}"
+
+# Remote base digest lookup retries for transient registry/network failures.
+REMOTE_FETCH_ATTEMPTS="${REMOTE_FETCH_ATTEMPTS:-3}"
+REMOTE_FETCH_RETRY_DELAY="${REMOTE_FETCH_RETRY_DELAY:-2}"
 
 # Single source of truth for the moving-alias tags.
 # Deliberately pinned one PHP release behind the newest tag in tags.txt: a fresh
@@ -86,10 +90,23 @@ read_tags() {
     done < "$TAG_FILE"
 }
 
+# Fetch the remote manifest digest, retrying transient registry/network failures.
 fetch_remote_digest() {
-    local tag=$1
-    docker buildx imagetools inspect "${BASE_IMAGE}:${tag}" \
-        --format '{{.Manifest.Digest}}' 2>/dev/null
+    local tag=$1 attempt=1 delay="$REMOTE_FETCH_RETRY_DELAY" output
+    while (( attempt <= REMOTE_FETCH_ATTEMPTS )); do
+        if output="$(docker buildx imagetools inspect "${BASE_IMAGE}:${tag}" \
+            --format '{{.Manifest.Digest}}' 2>/dev/null)" && [[ -n "$output" ]]; then
+            printf '%s\n' "$output"
+            return 0
+        fi
+        if (( attempt < REMOTE_FETCH_ATTEMPTS )); then
+            echo "⚠️ Failed to fetch digest for ${BASE_IMAGE}:${tag} (attempt ${attempt}/${REMOTE_FETCH_ATTEMPTS}); retrying in ${delay}s..." >&2
+            sleep "$delay"
+            delay=$(( delay * 2 ))
+        fi
+        attempt=$(( attempt + 1 ))
+    done
+    return 1
 }
 
 # Read the manifest digest a build job pushed for one tag/platform pair.
@@ -207,10 +224,9 @@ plan() {
             continue
         fi
 
-        if ! remote="$(fetch_remote_digest "$tag")" || [[ -z "$remote" ]]; then
-            echo "⚠️ Cannot fetch remote digest for ${BASE_IMAGE}:${tag}; keeping old."
-            printf 'carried\t%s\t-\t%s\n' "$tag" "${LOCAL_DIGESTS[$tag]:-}" >> "$PLAN_FILE"
-            continue
+        if ! remote="$(fetch_remote_digest "$tag")"; then
+            echo "❌ Cannot fetch remote digest for ${BASE_IMAGE}:${tag} after ${REMOTE_FETCH_ATTEMPTS} attempt(s)." >&2
+            exit 1
         fi
 
         if [[ "${LOCAL_DIGESTS[$tag]:-}" == "$remote" ]]; then
@@ -345,11 +361,6 @@ merge() {
             continue
         fi
 
-        if ! apply_aliases "$tag"; then
-            echo "⚠️ Alias tagging failed for $tag (image itself pushed)" >&2
-            FAILED_TAGS+=("$tag:alias")
-        fi
-
         printf '%s %s\n' "$tag" "$new" >> "$tmp"
     done < "$PLAN_FILE"
 
@@ -364,10 +375,9 @@ merge() {
     echo "✅ digests.txt updated"
 }
 
-# Re-point the moving aliases without rebuilding. Used to promote a new
-# LATEST_PHP immediately when that tag is already on the registry; merge only
-# aliases the tags it rebuilt, so otherwise the promotion waits for a base
-# digest change.
+# Re-point the moving aliases without rebuilding. The workflow's alias job runs
+# this after merge even when no tag was rebuilt, so promoting LATEST_PHP does
+# not wait for a base digest change.
 alias_tags() {
     require_docker
     local tag="$LATEST_PHP"

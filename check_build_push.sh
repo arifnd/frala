@@ -9,6 +9,10 @@ TAG_FILE="${TAG_FILE:-$SCRIPT_DIR/tags.txt}"
 DIGESTS_FILE="${DIGESTS_FILE:-$SCRIPT_DIR/digests.txt}"
 PLATFORMS="${PLATFORMS:-linux/amd64,linux/arm64}"
 
+# Remote base digest lookup retries for transient registry/network failures.
+REMOTE_FETCH_ATTEMPTS="${REMOTE_FETCH_ATTEMPTS:-3}"
+REMOTE_FETCH_RETRY_DELAY="${REMOTE_FETCH_RETRY_DELAY:-2}"
+
 # Build cache: use the GitHub Actions cache in CI; no-op locally.
 declare -a BUILD_CACHE_ARGS=()
 if [[ -n "${GITHUB_ACTIONS:-}" ]]; then
@@ -95,10 +99,23 @@ build_and_push() {
         .
 }
 
+# Fetch the remote manifest digest, retrying transient registry/network failures.
 fetch_remote_digest() {
-    local tag=$1
-    docker buildx imagetools inspect "${BASE_IMAGE}:${tag}" \
-        --format '{{.Manifest.Digest}}' 2>/dev/null
+    local tag=$1 attempt=1 delay="$REMOTE_FETCH_RETRY_DELAY" output
+    while (( attempt <= REMOTE_FETCH_ATTEMPTS )); do
+        if output="$(docker buildx imagetools inspect "${BASE_IMAGE}:${tag}" \
+            --format '{{.Manifest.Digest}}' 2>/dev/null)" && [[ -n "$output" ]]; then
+            printf '%s\n' "$output"
+            return 0
+        fi
+        if (( attempt < REMOTE_FETCH_ATTEMPTS )); then
+            echo "⚠️ Failed to fetch digest for ${BASE_IMAGE}:${tag} (attempt ${attempt}/${REMOTE_FETCH_ATTEMPTS}); retrying in ${delay}s..." >&2
+            sleep "$delay"
+            delay=$(( delay * 2 ))
+        fi
+        attempt=$(( attempt + 1 ))
+    done
+    return 1
 }
 
 # Only carry a tag over when a previous digest exists (avoids blank rows).
@@ -141,10 +158,9 @@ while IFS= read -r TAG; do
     echo " Processing tag: $TAG"
     echo "==============================="
 
-    if ! REMOTE_DIGEST="$(fetch_remote_digest "$TAG")" || [[ -z "$REMOTE_DIGEST" ]]; then
-        echo "⚠️ Cannot fetch remote digest for ${BASE_IMAGE}:${TAG}. Keeping old."
-        carry_over "$TAG"
-        continue
+    if ! REMOTE_DIGEST="$(fetch_remote_digest "$TAG")"; then
+        echo "❌ Cannot fetch remote digest for ${BASE_IMAGE}:${TAG} after ${REMOTE_FETCH_ATTEMPTS} attempt(s)." >&2
+        exit 1
     fi
 
     echo "Stored digest: ${LOCAL_DIGESTS[$TAG]:-<none>}"
